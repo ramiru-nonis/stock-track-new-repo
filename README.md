@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 📦 Simple Stock Track
 
 <p align="center">
@@ -264,3 +265,6 @@ Status:   100% PASSING
 ## 📄 License
 
 This application is open-source software licensed under the [MIT License](https://opensource.org/licenses/MIT).
+=======
+# stock-track-new-repo
+>>>>>>> 15fb88602a47597d28834a4ca7e84b26919606d9
