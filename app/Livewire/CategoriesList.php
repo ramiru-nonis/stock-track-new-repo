@@ -115,14 +115,8 @@ class CategoriesList extends Component
     #[Layout('layouts.app')]
     public function render(): View
     {
-        $query = Category::withCount('products')->orderBy('name');
-
-        if (!empty($this->search)) {
-            $query->where('name', 'like', '%' . $this->search . '%');
-        }
-
         return view('livewire.categories-list', [
-            'categories' => $query->paginate(10),
+            'categories' => Category::withCount('products')->alphabetical()->search($this->search)->paginate(10),
         ]);
     }
 }

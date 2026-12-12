@@ -36,7 +36,7 @@ class NotifyOwnersOfStockLevel implements ShouldHandleEventsAfterCommit
             return;
         }
 
-        foreach (User::where('role', 'owner')->where('is_active', true)->get() as $owner) {
+        foreach (User::owners()->active()->get() as $owner) {
             try {
                 $owner->notify($notification);
             } catch (Throwable $e) {

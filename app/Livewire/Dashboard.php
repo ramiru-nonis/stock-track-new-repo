@@ -20,13 +20,13 @@ class Dashboard extends Component
                 'total_products' => Product::count(),
                 'low_stock_count' => Product::lowStock()->count(),
                 'total_categories' => Category::count(),
-                'recent_movements_count' => StockMovement::where('created_at', '>=', now()->subDays(7))->count(),
+                'recent_movements_count' => StockMovement::recent(7)->count(),
                 'total_inventory_value' => Product::selectRaw('SUM(selling_price * quantity) as total')->value('total') ?? 0,
             ];
         });
 
         $recentMovements = StockMovement::with(['product', 'user'])
-            ->latest()
+            ->newestFirst()
             ->take(10)
             ->get();
 

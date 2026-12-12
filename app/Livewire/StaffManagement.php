@@ -146,19 +146,8 @@ class StaffManagement extends Component
     {
         $this->authorize('viewAny', User::class);
 
-        $query = User::withTrashed()
-            ->where('role', 'staff')
-            ->latest();
-
-        if (!empty($this->search)) {
-            $query->where(function ($q) {
-                $q->where('name', 'like', '%' . $this->search . '%')
-                  ->orWhere('email', 'like', '%' . $this->search . '%');
-            });
-        }
-
         return view('livewire.staff-management', [
-            'staffMembers' => $query->paginate(10),
+            'staffMembers' => User::withTrashed()->staff()->search($this->search)->latest()->paginate(10),
         ]);
     }
 }

@@ -84,7 +84,7 @@
                             </td>
                             <td class="px-6 py-4">
                                 <div class="font-bold text-gray-900 dark:text-slate-100">
-                                    LKR {{ number_format($product->selling_price, 2) }}
+                                    {{ $product->formatted_price }}
                                 </div>
                                 <div class="text-xs text-indigo-600 dark:text-indigo-300 font-semibold">
                                     @if($usdRate)

@@ -8,6 +8,7 @@ use App\Services\CloudinaryService;
 use App\Services\ExchangeRateService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -108,16 +109,11 @@ class ProductsList extends Component
             $product = Product::findOrFail($this->editingProductId);
             $this->authorize('update', $product);
 
-            if ($product->cloudinary_public_id) {
-                $cloudinaryService->destroy($product->cloudinary_public_id);
+            if ($product->image?->cloudinary_public_id) {
+                $cloudinaryService->destroy($product->image->cloudinary_public_id);
             }
 
-            $product->update([
-                'image_data' => null,
-                'image_mime' => null,
-                'cloudinary_url' => null,
-                'cloudinary_public_id' => null,
-            ]);
+            $product->removeImage();
 
             $this->existingImageUrl = null;
             session()->flash('message', 'Product image removed.');
@@ -159,42 +155,44 @@ class ProductsList extends Component
             $product = Product::findOrFail($this->editingProductId);
 
             // Destroy old Cloudinary asset if replacing
-            if ($this->image && $product->cloudinary_public_id) {
-                $cloudinaryService->destroy($product->cloudinary_public_id);
+            if ($this->image && $product->image?->cloudinary_public_id) {
+                $cloudinaryService->destroy($product->image->cloudinary_public_id);
             }
-            
+
             $updateData = [
                 'name' => $validated['name'],
-                'sku' => strtoupper($validated['sku']),
+                'sku' => $validated['sku'],
                 'category_id' => $validated['category_id'],
                 'description' => $validated['description'] ?? null,
                 'selling_price' => $validated['selling_price'],
                 'low_stock_threshold' => $validated['low_stock_threshold'],
             ];
 
-            if ($this->image) {
-                $updateData['image_data'] = $imageData;
-                $updateData['image_mime'] = $imageMime;
-                $updateData['cloudinary_url'] = $cloudinaryUrl;
-                $updateData['cloudinary_public_id'] = $cloudinaryPublicId;
-            }
+            DB::transaction(function () use ($product, $updateData, $imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId) {
+                $product->update($updateData);
 
-            $product->update($updateData);
+                if ($this->image) {
+                    $product->storeImage($imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId);
+                }
+            });
             session()->flash('message', 'Product updated successfully.');
         } else {
-            Product::create([
-                'name' => $validated['name'],
-                'sku' => strtoupper($validated['sku']),
-                'category_id' => $validated['category_id'],
-                'description' => $validated['description'] ?? null,
-                'selling_price' => $validated['selling_price'],
-                'quantity' => $validated['initial_quantity'] ?? 0,
-                'low_stock_threshold' => $validated['low_stock_threshold'],
-                'image_data' => $imageData,
-                'image_mime' => $imageMime,
-                'cloudinary_url' => $cloudinaryUrl,
-                'cloudinary_public_id' => $cloudinaryPublicId,
-            ]);
+            // Product and its image row are written together or not at all.
+            DB::transaction(function () use ($validated, $imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId) {
+                $product = Product::create([
+                    'name' => $validated['name'],
+                    'sku' => $validated['sku'],
+                    'category_id' => $validated['category_id'],
+                    'description' => $validated['description'] ?? null,
+                    'selling_price' => $validated['selling_price'],
+                    'quantity' => $validated['initial_quantity'] ?? 0,
+                    'low_stock_threshold' => $validated['low_stock_threshold'],
+                ]);
+
+                if ($imageData !== null || $cloudinaryUrl !== null) {
+                    $product->storeImage($imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId);
+                }
+            });
             session()->flash('message', 'Product created successfully.');
         }
 
@@ -217,8 +215,8 @@ class ProductsList extends Component
             $product = Product::findOrFail($this->deletingProductId);
             $this->authorize('delete', $product);
 
-            if ($product->cloudinary_public_id) {
-                $cloudinaryService->destroy($product->cloudinary_public_id);
+            if ($product->image?->cloudinary_public_id) {
+                $cloudinaryService->destroy($product->image->cloudinary_public_id);
             }
 
             $product->delete();
@@ -232,18 +230,11 @@ class ProductsList extends Component
     #[Layout('layouts.app')]
     public function render(ExchangeRateService $exchangeRateService): View
     {
-        $query = Product::with('category')->latest();
-
-        if (!empty($this->search)) {
-            $query->search($this->search);
-        }
-
-        if (!empty($this->categoryFilter)) {
-            $query->where('category_id', $this->categoryFilter);
-        }
-
-        $products = $query->paginate(10);
-        $categories = Category::orderBy('name')->get();
+        $products = Product::with('category')
+            ->newestFirst()
+            ->filter(['search' => $this->search, 'category_id' => $this->categoryFilter])
+            ->paginate(10);
+        $categories = Category::alphabetical()->get();
         $usdRate = $exchangeRateService->getRate('LKR', 'USD');
 
         return view('livewire.products-list', [

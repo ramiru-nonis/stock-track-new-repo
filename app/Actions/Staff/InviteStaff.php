@@ -21,7 +21,7 @@ class InviteStaff
     {
         $user = new User([
             'name' => $name,
-            'email' => strtolower($email),
+            'email' => $email, // User::email() mutator lower-cases it
             // Random, never-disclosed password: the account is unusable until activated.
             'password' => Hash::make(Str::random(64)),
             'role' => 'staff',

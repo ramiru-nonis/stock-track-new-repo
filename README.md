@@ -184,42 +184,94 @@ Product images support dual-mode storage (Cloudinary CDN + Local DB BLOB):
 
 ## 🔑 Sanctum / REST API Usage
 
-### 1. Authenticate & Obtain Token
-```http
-POST /api/login
-Content-Type: application/json
+All API paths start with `/api`. The API is **bearer-token only**: a logged-in website session does not open it.
 
-{
-  "email": "owner@example.com",
-  "password": "password"
-}
+### 1. Required request headers
+
+| Header | Value | When |
+| :--- | :--- | :--- |
+| `Authorization` | `Bearer <token>` | Every request except login. The word `Bearer` and the space are required. |
+| `Accept` | `application/json` | Always (the API answers JSON even without it, but send it). |
+| `Content-Type` | `application/json` (or `multipart/form-data` when uploading an image) | Requests with a body. |
+
+Tokens are accepted **only** in the `Authorization` header — never in the URL (`?api_token=`), which would end up in server logs and browser history.
+
+### 2. Authenticate & obtain a token
+```bash
+curl -X POST https://your-app.test/api/login \
+  -H "Accept: application/json" -H "Content-Type: application/json" \
+  -d '{"email":"owner@shop.com","password":"password","device_name":"warehouse-tablet"}'
 ```
 **Response**:
 ```json
 {
-  "token": "1|sanctum_api_token_here",
-  "user": { "id": 1, "name": "Owner User", "role": "owner" }
+  "token": "1|sst_2Xk9...",
+  "token_type": "Bearer",
+  "abilities": ["stock:read", "stock:write", "catalog:write", "staff:manage"],
+  "expires_at": "2026-12-19T11:35:13+00:00",
+  "user": { "id": 1, "name": "Shop Owner", "role": "owner", "is_active": true }
 }
 ```
+- **Save the token now** — only a hash is stored, so it cannot be shown again.
+- Tokens expire after `SANCTUM_EXPIRATION` minutes (default 7 days); log in again to get a new one.
+- `device_name` is optional (max 100 chars). Logging in again with the same name replaces that device's token; a user keeps at most 10 tokens.
+- Login is limited to 5 attempts per minute per e-mail + IP (`429` + `Retry-After` when exceeded).
+- Accounts with two-factor authentication enabled cannot get a token from a password alone (`403`).
 
-### 2. Access Protected Endpoints
-Include `Authorization: Bearer <token>` in headers:
+### 3. Call a protected endpoint
+```bash
+curl https://your-app.test/api/products \
+  -H "Accept: application/json" \
+  -H "Authorization: Bearer 1|sst_2Xk9..."
+```
 
-| Method | Endpoint | Description | Access |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/products` | List all products with search & pagination | Owner / Staff |
-| `POST` | `/api/products` | Create a new product | Owner Only |
-| `GET` | `/api/products/{id}` | Get product details | Owner / Staff |
-| `PUT` | `/api/products/{id}` | Update product details | Owner Only |
-| `DELETE` | `/api/products/{id}` | Soft-delete product | Owner Only |
-| `GET` | `/api/low-stock` | List low stock products | Owner / Staff |
-| `GET` | `/api/categories` | List categories | Owner / Staff |
-| `POST` | `/api/categories` | Create category | Owner Only |
-| `GET` | `/api/stock-movements` | List stock audit movements | Owner / Staff |
-| `POST` | `/api/stock-movements` | Record Stock In / Stock Out | Owner / Staff |
-| `GET` | `/api/staff` | List staff members | Owner Only |
-| `POST` | `/api/staff` | Register new staff member | Owner Only |
-| `DELETE` | `/api/staff/{id}` | Delete staff member | Owner Only |
+### 4. What a request must pass
+1. **Valid token** (`auth:sanctum`) — exists, not expired → otherwise `401` with `WWW-Authenticate: Bearer`.
+2. **Active account** — a deactivated user is refused (`403`) and their tokens are revoked.
+3. **Token ability** — the token must have been issued with the ability the route needs → otherwise `403` listing `required_abilities`.
+4. **Role policy** — e.g. only owners may change products → otherwise `403`.
+
+| Ability | Grants | Issued to |
+| :--- | :--- | :--- |
+| `stock:read` | List / view products, categories, low stock, movements | Owner, Staff |
+| `stock:write` | Record stock in / out | Owner, Staff |
+| `catalog:write` | Create / update / delete products and categories | Owner |
+| `staff:manage` | List, invite and remove staff | Owner |
+
+### 5. Endpoints
+
+| Method | Endpoint | Description | Ability | Role |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/login` | Exchange e-mail + password for a token (alias: `/api/sanctum/token`) | — | any |
+| `GET` | `/api/me` | Current user and this token's abilities / expiry | any token | any |
+| `POST` | `/api/logout` | Revoke **this** token | any token | any |
+| `POST` | `/api/logout-all` | Revoke **all** your tokens (e.g. lost phone) | any token | any |
+| `GET` | `/api/products` | List products (`search`, `category_id`, `per_page`) | `stock:read` | Owner / Staff |
+| `GET` | `/api/products/{id}` | Product details | `stock:read` | Owner / Staff |
+| `POST` | `/api/products` | Create a product | `catalog:write` | Owner |
+| `PUT` | `/api/products/{id}` | Update a product | `catalog:write` | Owner |
+| `DELETE` | `/api/products/{id}` | Soft-delete a product | `catalog:write` | Owner |
+| `GET` | `/api/low-stock` | Products at or below their threshold | `stock:read` | Owner / Staff |
+| `GET` | `/api/categories` | List categories | `stock:read` | Owner / Staff |
+| `GET` | `/api/categories/{id}` | Category details | `stock:read` | Owner / Staff |
+| `POST` / `PUT` / `DELETE` | `/api/categories[/{id}]` | Create / update / delete a category | `catalog:write` | Owner |
+| `GET` | `/api/stock-movements` | List stock audit movements | `stock:read` | Owner / Staff |
+| `POST` | `/api/stock-movements` | Record Stock In / Stock Out | `stock:write` | Owner / Staff |
+| `GET` | `/api/staff` | List staff members | `staff:manage` | Owner |
+| `POST` | `/api/staff` | Invite a staff member | `staff:manage` | Owner |
+| `DELETE` | `/api/staff/{id}` | Deactivate a staff member (revokes their tokens) | `staff:manage` | Owner |
+
+### 6. Limits & errors
+
+| Status | Meaning |
+| :--- | :--- |
+| `401` | Missing, malformed, expired or revoked token. |
+| `403` | Valid token, but the account is deactivated, or the token / role is not allowed to do this. |
+| `422` | Validation failed (`errors` lists the fields). |
+| `429` | Rate limit hit — wait `Retry-After` seconds. Limits: login 5/min per e-mail + IP (20/min per IP); everything else 120/min per user. |
+
+`per_page` is capped at 100. Responses are sent with `Cache-Control: no-store`.
+Browser JavaScript on another origin is blocked by CORS unless its origin is listed in `CORS_ALLOWED_ORIGINS` (mobile apps, curl and server-to-server calls are unaffected).
 
 ---
 
@@ -255,7 +307,7 @@ Status:   100% PASSING
 | **SQL Injection** | PDO parameterized queries and Eloquent ORM query bindings throughout the database layer. |
 | **CSRF (Cross-Site Request Forgery)** | Built-in Laravel CSRF token verification middleware (`VerifyCsrfToken`) on all POST/PUT/DELETE web routes. |
 | **XSS (Cross-Site Scripting)** | Automatic Blade HTML entity escaping (`{{ }}`), Livewire state sanitation, and strict input validation. |
-| **API Unauthorized Access** | Stateful & Token-based authentication via Laravel Sanctum Bearer tokens and role checks on API endpoints. |
+| **API Unauthorized Access** | Sanctum bearer tokens only (no cookie/session access, no tokens in URLs); tokens are hashed, prefixed (`sst_`) and expire; per-token abilities + role policies on every route; deactivated users and password changes revoke tokens; login and API rate limiting; JSON-only errors with `WWW-Authenticate: Bearer`; page size cap; CORS closed by default. |
 | **Negative / Incorrect Stock** | Database transaction boundaries (`DB::transaction`), pessimistic row locking (`lockForUpdate`), and validation rules inside `StockService`. |
 | **API Key Exposure** | Environment configuration (`.env`) for ExchangeRate-API & Cloudinary keys, strictly excluded from version control (`.gitignore`). |
 | **External API Failure** | HTTP client request timeouts, try/catch exception handling, and local cache fallbacks for currency conversion & media uploading. |

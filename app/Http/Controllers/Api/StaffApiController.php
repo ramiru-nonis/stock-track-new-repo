@@ -18,9 +18,9 @@ class StaffApiController extends Controller
     {
         $this->authorize('viewAny', User::class);
 
-        $staff = User::where('role', 'staff')
+        $staff = User::staff()
             ->latest()
-            ->paginate($request->integer('per_page', 15));
+            ->paginate($this->perPage($request));
 
         return UserResource::collection($staff);
     }

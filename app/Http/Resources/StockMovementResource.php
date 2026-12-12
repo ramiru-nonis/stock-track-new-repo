@@ -17,6 +17,7 @@ class StockMovementResource extends JsonResource
             'type' => $this->type,
             'reason' => $this->reason,
             'quantity' => $this->quantity,
+            'signed_quantity' => $this->signed_quantity,
             'note' => $this->note,
             'created_at' => $this->created_at?->toIso8601String(),
         ];

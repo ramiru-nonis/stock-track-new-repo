@@ -15,15 +15,19 @@ class CategoryApiController extends Controller
     use AuthorizesRequests;
     public function index(Request $request): AnonymousResourceCollection
     {
+        $this->authorize('viewAny', Category::class);
+
         $categories = Category::withCount('products')
-            ->orderBy('name')
-            ->paginate($request->integer('per_page', 15));
+            ->alphabetical()
+            ->paginate($this->perPage($request));
 
         return CategoryResource::collection($categories);
     }
 
     public function show(Category $category): CategoryResource
     {
+        $this->authorize('view', $category);
+
         return new CategoryResource($category);
     }
 
