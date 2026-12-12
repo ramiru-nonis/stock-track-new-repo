@@ -17,16 +17,20 @@ class ProductApiController extends Controller
     use AuthorizesRequests;
     public function index(Request $request): AnonymousResourceCollection
     {
+        $this->authorize('viewAny', Product::class);
+
         $products = Product::with('category')
             ->newestFirst()
             ->filter($request->only(['search', 'category_id']))
-            ->paginate($request->integer('per_page', 15));
+            ->paginate($this->perPage($request));
 
         return ProductResource::collection($products);
     }
 
     public function show(Product $product): ProductResource
     {
+        $this->authorize('view', $product);
+
         $product->load('category');
 
         return new ProductResource($product);
@@ -34,10 +38,12 @@ class ProductApiController extends Controller
 
     public function lowStock(Request $request): AnonymousResourceCollection
     {
+        $this->authorize('viewAny', Product::class);
+
         $products = Product::with('category')
             ->lowStock()
             ->newestFirst()
-            ->paginate($request->integer('per_page', 15));
+            ->paginate($this->perPage($request));
 
         return ProductResource::collection($products);
     }

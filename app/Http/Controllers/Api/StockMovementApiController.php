@@ -7,6 +7,7 @@ use App\Http\Resources\StockMovementResource;
 use App\Models\Product;
 use App\Models\StockMovement;
 use App\Services\StockService;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -14,22 +15,28 @@ use Illuminate\Validation\Rule;
 
 class StockMovementApiController extends Controller
 {
+    use AuthorizesRequests;
+
     public function __construct(protected StockService $stockService)
     {
     }
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        $this->authorize('viewAny', StockMovement::class);
+
         $movements = StockMovement::with(['product.category', 'user'])
             ->newestFirst()
             ->filter($request->only(['product_id', 'type', 'reason']))
-            ->paginate($request->integer('per_page', 15));
+            ->paginate($this->perPage($request));
 
         return StockMovementResource::collection($movements);
     }
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', StockMovement::class);
+
         $validated = $request->validate([
             'product_id' => 'required|exists:products,id',
             'type' => ['required', Rule::in(['in', 'out'])],

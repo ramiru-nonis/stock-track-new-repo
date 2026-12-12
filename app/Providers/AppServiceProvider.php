@@ -2,9 +2,13 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\Mailer\Bridge\Brevo\Transport\BrevoTransportFactory;
 use Symfony\Component\Mailer\Transport\Dsn;
@@ -32,6 +36,29 @@ class AppServiceProvider extends ServiceProvider
             return (new BrevoTransportFactory(null, HttpClient::create()))->create(
                 new Dsn('brevo+api', 'default', config('services.brevo.key'))
             );
+        });
+
+        $this->configureApiRateLimiting();
+    }
+
+    /**
+     * - api-login: slows password guessing. Limited per e-mail+IP (one account cannot be
+     *   hammered from one place) AND per IP (one place cannot try many accounts).
+     * - api:       every other API call, per token owner (or per IP if unauthenticated).
+     */
+    protected function configureApiRateLimiting(): void
+    {
+        RateLimiter::for('api-login', function (Request $request) {
+            $email = Str::lower((string) $request->input('email'));
+
+            return [
+                Limit::perMinute(5)->by($email . '|' . $request->ip()),
+                Limit::perMinute(20)->by($request->ip()),
+            ];
+        });
+
+        RateLimiter::for('api', function (Request $request) {
+            return Limit::perMinute(120)->by($request->user()?->id ?: $request->ip());
         });
     }
 }

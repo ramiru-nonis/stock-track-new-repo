@@ -20,7 +20,7 @@ class StaffApiController extends Controller
 
         $staff = User::staff()
             ->latest()
-            ->paginate($request->integer('per_page', 15));
+            ->paginate($this->perPage($request));
 
         return UserResource::collection($staff);
     }

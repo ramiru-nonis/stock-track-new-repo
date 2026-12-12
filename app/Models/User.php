@@ -80,6 +80,23 @@ class User extends Authenticatable
         ];
     }
 
+    /**
+     * API tokens must not outlive the reason they were trusted: when an account is
+     * deactivated, deleted, or its password changes (e.g. after a reset because the
+     * password leaked), every token it holds is revoked. Done here, in one place, so the
+     * staff screen, the API and password reset all behave the same.
+     */
+    protected static function booted(): void
+    {
+        static::saved(function (User $user) {
+            if ($user->wasChanged('password') || ($user->wasChanged('is_active') && ! $user->is_active)) {
+                $user->tokens()->delete();
+            }
+        });
+
+        static::deleted(fn (User $user) => $user->tokens()->delete());
+    }
+
     public function isOwner(): bool
     {
         return $this->role === 'owner';
