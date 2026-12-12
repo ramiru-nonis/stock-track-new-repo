@@ -2,5 +2,18 @@
   "$schema": "https://schema.railpack.com",
   "packages": {
     "php": "8.4"
-  }
+  },
+  "buildAptPackages": [
+    "bison",
+    "re2c",
+    "libonig-dev",
+    "libcurl4-openssl-dev",
+    "libxml2-dev",
+    "libsqlite3-dev",
+    "libzip-dev",
+    "libsodium-dev",
+    "pkg-config",
+    "autoconf",
+    "build-essential"
+  ]
 }
