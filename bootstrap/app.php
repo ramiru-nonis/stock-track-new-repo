@@ -4,6 +4,7 @@ use App\Http\Middleware\ApiResponseHeaders;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\RequireApiToken;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\ThrottleFailedApiAuth;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -29,7 +30,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Every /api request: JSON only and never cached. (Rate limits are applied per route
         // group in routes/api.php, after authentication, so they can key on the token owner.)
-        $middleware->api(prepend: [ApiResponseHeaders::class]);
+        // Failed authentication is throttled here because route-level throttles run after auth.
+        $middleware->api(prepend: [ApiResponseHeaders::class, ThrottleFailedApiAuth::class]);
 
         $middleware->alias([
             // Token abilities: `abilities:a,b` needs ALL listed, `ability:a,b` needs ANY.

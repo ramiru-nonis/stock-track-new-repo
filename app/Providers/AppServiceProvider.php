@@ -49,7 +49,10 @@ class AppServiceProvider extends ServiceProvider
     protected function configureApiRateLimiting(): void
     {
         RateLimiter::for('api-login', function (Request $request) {
-            $email = Str::lower((string) $request->input('email'));
+            // `email` can arrive as an array; and MySQL treats "ádmin@" like "admin@", so fold
+            // accents too, or each spelling would get its own allowance.
+            $input = $request->input('email');
+            $email = is_string($input) ? Str::transliterate(Str::lower(trim($input))) : '';
 
             return [
                 Limit::perMinute(5)->by($email . '|' . $request->ip()),

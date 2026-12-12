@@ -90,6 +90,36 @@ class AuthController extends Controller
         ]);
     }
 
+    /** The signed-in user's own tokens ("which devices are logged in?"). Never the secrets. */
+    public function listTokens(Request $request): JsonResponse
+    {
+        $currentId = $request->user()->currentAccessToken()->getKey();
+
+        return response()->json([
+            'data' => $request->user()->tokens()->orderByDesc('id')->get()->map(fn ($token) => [
+                'id' => $token->id,
+                'name' => $token->name,
+                'abilities' => $token->abilities,
+                'last_used_at' => $token->last_used_at?->toIso8601String(),
+                'expires_at' => $token->expires_at?->toIso8601String(),
+                'current' => $token->id === $currentId,
+            ]),
+        ]);
+    }
+
+    /**
+     * Revoke one token, e.g. a lost phone, without logging out every device. The query goes
+     * through the user's own relation, so another person's token id is simply "not found".
+     */
+    public function destroyToken(Request $request, int $tokenId): JsonResponse
+    {
+        if (! $request->user()->tokens()->whereKey($tokenId)->delete()) {
+            return response()->json(['message' => 'Token not found.'], 404);
+        }
+
+        return response()->json(['message' => 'Token revoked successfully.']);
+    }
+
     public function me(Request $request): JsonResponse
     {
         $token = $request->user()->currentAccessToken();

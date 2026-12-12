@@ -36,6 +36,8 @@ Route::middleware(['auth:sanctum', 'api.token', 'api.active', 'throttle:api'])->
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'revokeToken']);          // this token only
     Route::post('/logout-all', [AuthController::class, 'revokeAllTokens']);  // every token of the user
+    Route::get('/tokens', [AuthController::class, 'listTokens']);
+    Route::delete('/tokens/{tokenId}', [AuthController::class, 'destroyToken'])->whereNumber('tokenId');
 
     // Read inventory
     Route::middleware('abilities:' . Can::READ)->group(function () {

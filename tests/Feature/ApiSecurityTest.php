@@ -236,6 +236,7 @@ class ApiSecurityTest extends TestCase
 
         $routes = [
             ['GET', '/api/me'], ['POST', '/api/logout'], ['POST', '/api/logout-all'],
+            ['GET', '/api/tokens'], ['DELETE', '/api/tokens/1'],
             ['GET', '/api/products'], ['POST', '/api/products'], ['GET', "/api/products/{$product->id}"],
             ['PUT', "/api/products/{$product->id}"], ['DELETE', "/api/products/{$product->id}"], ['GET', '/api/low-stock'],
             ['GET', '/api/categories'], ['POST', '/api/categories'], ['GET', "/api/categories/{$category->id}"],
@@ -311,6 +312,85 @@ class ApiSecurityTest extends TestCase
 
         $this->api($token)->postJson('/api/categories', ['name' => 'Fresh'])->assertCreated();
         $this->api($token)->getJson('/api/staff')->assertOk();
+    }
+
+    public function test_the_stock_audit_log_is_owner_only_as_on_the_web(): void
+    {
+        $this->api($this->tokenWith($this->staff, TokenAbilities::for($this->staff)))
+            ->getJson('/api/stock-movements')->assertStatus(403);
+
+        $this->api($this->tokenWith($this->owner, TokenAbilities::for($this->owner)))
+            ->getJson('/api/stock-movements')->assertOk();
+    }
+
+    public function test_repeated_bad_tokens_from_one_address_are_throttled(): void
+    {
+        for ($i = 0; $i < 30; $i++) {
+            $this->api("1|guess{$i}")->getJson('/api/me')->assertStatus(401);
+        }
+
+        $this->api('1|guess30')->getJson('/api/me')->assertStatus(429)->assertHeader('Retry-After');
+    }
+
+    public function test_successful_requests_do_not_count_as_failures(): void
+    {
+        $token = $this->tokenWith($this->staff, [TokenAbilities::READ]);
+
+        for ($i = 0; $i < 40; $i++) {
+            $this->api($token)->getJson('/api/me')->assertOk();
+        }
+    }
+
+    public function test_malformed_login_input_is_a_validation_error_not_a_crash(): void
+    {
+        $this->postJson('/api/login', ['email' => ['a'], 'password' => 'x'])
+            ->assertStatus(422)->assertJsonValidationErrors('email');
+    }
+
+    public function test_accented_spellings_of_an_email_share_one_login_allowance(): void
+    {
+        foreach (range(1, 5) as $i) {
+            $this->postJson('/api/login', ['email' => 'admin@shop.test', 'password' => 'wrong']);
+        }
+
+        $this->postJson('/api/login', ['email' => 'ádmin@shop.test', 'password' => 'wrong'])->assertStatus(429);
+    }
+
+    public function test_a_user_can_list_their_tokens_without_seeing_secrets(): void
+    {
+        $this->tokenWith($this->owner, [TokenAbilities::READ], 'someone-else');
+        $this->tokenWith($this->staff, [TokenAbilities::READ], 'tablet');
+        $phone = $this->tokenWith($this->staff, [TokenAbilities::READ], 'phone');
+
+        $response = $this->api($phone)->getJson('/api/tokens')->assertOk()->assertJsonCount(2, 'data');
+
+        $this->assertSame(['phone', 'tablet'], array_column($response->json('data'), 'name'));
+        $this->assertSame([true, false], array_column($response->json('data'), 'current'));
+        $this->assertStringNotContainsString('sst_', $response->getContent());
+        $this->assertArrayNotHasKey('token', $response->json('data.0'));
+    }
+
+    public function test_one_token_can_be_revoked_but_never_another_users(): void
+    {
+        $lost = $this->tokenWith($this->staff, [TokenAbilities::READ], 'lost');
+        $mine = $this->tokenWith($this->staff, [TokenAbilities::READ], 'mine');
+        $theirs = $this->tokenWith($this->owner, [TokenAbilities::READ], 'owner');
+
+        $this->api($mine)->deleteJson('/api/tokens/' . explode('|', $theirs)[0])->assertNotFound();
+        $this->api($theirs)->getJson('/api/me')->assertOk();
+
+        $this->api($mine)->deleteJson('/api/tokens/' . explode('|', $lost)[0])->assertOk();
+        $this->api($lost)->getJson('/api/me')->assertStatus(401);
+        $this->api($mine)->getJson('/api/me')->assertOk();
+    }
+
+    public function test_a_role_change_revokes_all_tokens(): void
+    {
+        $token = $this->tokenWith($this->staff, [TokenAbilities::READ]);
+
+        $this->staff->update(['role' => 'owner']);
+
+        $this->api($token)->getJson('/api/me')->assertStatus(401);
     }
 
     // ============================ Token lifecycle ====================================

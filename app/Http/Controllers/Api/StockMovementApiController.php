@@ -23,7 +23,8 @@ class StockMovementApiController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->authorize('viewAny', StockMovement::class);
+        // The audit log (who moved what, with names and e-mails) is owner-only, as on the web.
+        $this->authorize('viewHistory', StockMovement::class);
 
         $movements = StockMovement::with(['product.category', 'user'])
             ->newestFirst()

@@ -225,14 +225,24 @@ curl https://your-app.test/api/products \
 ```
 
 ### 4. What a request must pass
-1. **Valid token** (`auth:sanctum`) — exists, not expired → otherwise `401` with `WWW-Authenticate: Bearer`.
+
+Every private route sits inside this group in [`routes/api.php`](routes/api.php); only `/api/login` (and its alias) is outside it:
+
+```php
+Route::middleware(['auth:sanctum', 'api.token', 'api.active', 'throttle:api'])->group(function () {
+    Route::get('/products', [ProductApiController::class, 'index'])->middleware('abilities:stock:read');
+    // ...
+});
+```
+
+1. **Valid token** (`auth:sanctum`, `api.token`) — exists, not expired, sent as a bearer header (a website cookie session is refused) → otherwise `401` with `WWW-Authenticate: Bearer`.
 2. **Active account** — a deactivated user is refused (`403`) and their tokens are revoked.
 3. **Token ability** — the token must have been issued with the ability the route needs → otherwise `403` listing `required_abilities`.
 4. **Role policy** — e.g. only owners may change products → otherwise `403`.
 
 | Ability | Grants | Issued to |
 | :--- | :--- | :--- |
-| `stock:read` | List / view products, categories, low stock, movements | Owner, Staff |
+| `stock:read` | List / view products, categories, low stock (and movements, for owners) | Owner, Staff |
 | `stock:write` | Record stock in / out | Owner, Staff |
 | `catalog:write` | Create / update / delete products and categories | Owner |
 | `staff:manage` | List, invite and remove staff | Owner |
@@ -244,7 +254,9 @@ curl https://your-app.test/api/products \
 | `POST` | `/api/login` | Exchange e-mail + password for a token (alias: `/api/sanctum/token`) | — | any |
 | `GET` | `/api/me` | Current user and this token's abilities / expiry | any token | any |
 | `POST` | `/api/logout` | Revoke **this** token | any token | any |
-| `POST` | `/api/logout-all` | Revoke **all** your tokens (e.g. lost phone) | any token | any |
+| `POST` | `/api/logout-all` | Revoke **all** your tokens | any token | any |
+| `GET` | `/api/tokens` | List your tokens (device name, abilities, last used, expiry — never the secret) | any token | any |
+| `DELETE` | `/api/tokens/{id}` | Revoke one of your tokens (e.g. a lost phone) | any token | any |
 | `GET` | `/api/products` | List products (`search`, `category_id`, `per_page`) | `stock:read` | Owner / Staff |
 | `GET` | `/api/products/{id}` | Product details | `stock:read` | Owner / Staff |
 | `POST` | `/api/products` | Create a product | `catalog:write` | Owner |
@@ -254,7 +266,7 @@ curl https://your-app.test/api/products \
 | `GET` | `/api/categories` | List categories | `stock:read` | Owner / Staff |
 | `GET` | `/api/categories/{id}` | Category details | `stock:read` | Owner / Staff |
 | `POST` / `PUT` / `DELETE` | `/api/categories[/{id}]` | Create / update / delete a category | `catalog:write` | Owner |
-| `GET` | `/api/stock-movements` | List stock audit movements | `stock:read` | Owner / Staff |
+| `GET` | `/api/stock-movements` | List stock audit movements | `stock:read` | Owner |
 | `POST` | `/api/stock-movements` | Record Stock In / Stock Out | `stock:write` | Owner / Staff |
 | `GET` | `/api/staff` | List staff members | `staff:manage` | Owner |
 | `POST` | `/api/staff` | Invite a staff member | `staff:manage` | Owner |
@@ -265,10 +277,12 @@ curl https://your-app.test/api/products \
 | Status | Meaning |
 | :--- | :--- |
 | `401` | Missing, malformed, expired or revoked token. |
+| `404` | No such record (another user's token id also gives this). |
 | `403` | Valid token, but the account is deactivated, or the token / role is not allowed to do this. |
 | `422` | Validation failed (`errors` lists the fields). |
-| `429` | Rate limit hit — wait `Retry-After` seconds. Limits: login 5/min per e-mail + IP (20/min per IP); everything else 120/min per user. |
+| `429` | Rate limit hit — wait `Retry-After` seconds. Limits: login 5/min per e-mail + IP (20/min per IP); everything else 120/min per user; failed authentication (`401`) 30/min per IP. |
 
+Tokens are revoked automatically when the account is deactivated or deleted, or its password or role changes.
 `per_page` is capped at 100. Responses are sent with `Cache-Control: no-store`.
 Browser JavaScript on another origin is blocked by CORS unless its origin is listed in `CORS_ALLOWED_ORIGINS` (mobile apps, curl and server-to-server calls are unaffected).
 
@@ -282,7 +296,7 @@ php artisan test
 ```
 **Test Results**:
 ```text
-Tests:    14 skipped, 174 passed (659 assertions)
+Tests:    14 skipped, 182 passed (751 assertions)
 Status:   100% PASSING
 ```
 
@@ -331,7 +345,7 @@ All searches go through [`App\Support\Search`](app/Support/Search.php), which bi
 | **CSRF** | `ValidateCsrfToken` on all web routes, `@csrf` on forms, Livewire token header, `SameSite=Lax`, `HttpOnly` cookie, API uses Bearer tokens (never cookies). |
 | **XSS** | Blade `{{ }}` escaping, Livewire escaping, input validation, Content-Security-Policy. |
 | **Unauthorized Product Modification** | `ProductPolicy` and `EnsureOwner` middleware restrict CRUD to Owner roles. |
-| **API Unauthorized Access** | Sanctum bearer tokens only (no cookies, no tokens in URLs); hashed, prefixed (`sst_`), expiring tokens; per-token abilities + role policies; deactivated users and password changes revoke tokens; login and API rate limiting; JSON-only errors; page-size cap; CORS closed by default. |
+| **API Unauthorized Access** | Sanctum bearer tokens only (no cookies, no tokens in URLs); hashed, prefixed (`sst_`), expiring tokens; per-token abilities + role policies; deactivated users and password or role changes revoke tokens; per-device revocation; login, API and failed-authentication rate limiting; JSON-only errors; page-size cap; CORS closed by default. |
 | **Brute force** | Login throttling per e-mail+IP and per IP; identical `401` for every failure reason. |
 | **Clickjacking / sniffing / downgrade** | `SecurityHeaders` middleware: `X-Frame-Options`, CSP, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS on HTTPS. |
 | **Negative / Incorrect Stock** | `DB::transaction`, pessimistic row locking (`lockForUpdate`), validation in `StockService`. |
@@ -341,7 +355,7 @@ All searches go through [`App\Support\Search`](app/Support/Search.php), which bi
 ### Proof
 ```bash
 php artisan test --filter=WebSecurityTest   # CSRF (419), 6 SQL-injection payloads x API + web, XSS, headers — 28 tests
-php artisan test                            # 174 passed, 14 skipped (Jetstream features not enabled)
+php artisan test                            # 182 passed, 14 skipped (Jetstream features not enabled)
 ```
 **Known remaining risks** (open self-registration, no 2FA, CSP allows inline scripts for Livewire/Alpine) and recommendations are listed honestly in [`docs/SECURITY.md` §6](docs/SECURITY.md#6-residual-risks-and-recommendations).
 
