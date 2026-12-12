@@ -19,7 +19,7 @@ class InviteStaff
      */
     public function invite(User $inviter, string $name, string $email): array
     {
-        $user = User::create([
+        $user = new User([
             'name' => $name,
             'email' => strtolower($email),
             // Random, never-disclosed password: the account is unusable until activated.
@@ -28,14 +28,21 @@ class InviteStaff
             'is_active' => true,
         ]);
 
-        return [$user, $this->send($user, $inviter)];
+        // Account and token are inserted in ONE write: if it fails, no half-created account is left behind.
+        $token = $user->fillInvitationToken();
+        $user->save();
+
+        return [$user, $this->notify($user, $token, $inviter)];
     }
 
     /** Issue a fresh link (invalidating any previous one) and e-mail it. */
     public function send(User $user, User $inviter): bool
     {
-        $token = $user->issueInvitationToken();
+        return $this->notify($user, $user->issueInvitationToken(), $inviter);
+    }
 
+    private function notify(User $user, string $token, User $inviter): bool
+    {
         try {
             $user->notify(new StaffInvitation($token, $inviter->name));
 

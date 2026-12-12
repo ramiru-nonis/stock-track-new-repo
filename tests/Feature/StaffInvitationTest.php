@@ -8,6 +8,7 @@ use App\Notifications\StaffInvitation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -153,6 +154,24 @@ class StaffInvitationTest extends TestCase
 
         $this->assertDatabaseHas('users', ['email' => 'fail@example.com']);
         $this->assertTrue(User::where('email', 'fail@example.com')->first()->hasPendingInvitation());
+    }
+
+    public function test_failed_invite_leaves_no_half_created_account(): void
+    {
+        // Reproduce production before the migration ran: the invitation columns don't exist.
+        Schema::table('users', fn ($t) => $t->dropUnique(['invitation_token']));
+        Schema::dropColumns('users', ['invitation_token', 'invitation_expires_at']);
+
+        try {
+            Livewire::actingAs($this->owner)->test(StaffManagement::class)
+                ->set('name', 'Orphan')->set('email', 'orphan@example.com')
+                ->call('createStaff');
+            $this->fail('Expected the insert to fail without the invitation columns.');
+        } catch (\Illuminate\Database\QueryException) {
+            // expected
+        }
+
+        $this->assertDatabaseMissing('users', ['email' => 'orphan@example.com']);
     }
 
     public function test_api_staff_creation_sends_invitation_without_password(): void

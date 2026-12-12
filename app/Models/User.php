@@ -87,12 +87,24 @@ class User extends Authenticatable
      */
     public function issueInvitationToken(): string
     {
+        $plain = $this->fillInvitationToken();
+        $this->save();
+
+        return $plain;
+    }
+
+    /**
+     * Same as issueInvitationToken() but does not save, so a brand-new user can
+     * be inserted together with its token in one atomic write.
+     */
+    public function fillInvitationToken(): string
+    {
         $plain = Str::random(64);
 
         $this->forceFill([
             'invitation_token' => hash('sha256', $plain),
             'invitation_expires_at' => now()->addDays(self::INVITATION_VALID_DAYS),
-        ])->save();
+        ]);
 
         return $plain;
     }
