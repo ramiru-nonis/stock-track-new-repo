@@ -20,7 +20,7 @@ class StockMovementApiController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $query = StockMovement::with(['product.category', 'user'])->latest();
+        $query = StockMovement::with(['product.category', 'user'])->newestFirst();
 
         if ($request->filled('product_id')) {
             $query->forProduct($request->product_id);

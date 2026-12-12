@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Product extends Model
@@ -22,11 +23,15 @@ class Product extends Model
         'selling_price',
         'quantity',
         'low_stock_threshold',
-        'image_data',
-        'image_mime',
-        'cloudinary_url',
-        'cloudinary_public_id',
     ];
+
+    /**
+     * Always load the (light) image row with the product so `image_url` never triggers
+     * one query per product. The base64 blob is deliberately not part of this load.
+     */
+    protected $with = ['image'];
+
+    protected $hidden = ['image'];
 
     protected $appends = [
         'image_url',
@@ -43,25 +48,56 @@ class Product extends Model
 
     public function getImageUrlAttribute(): ?string
     {
-        if (!empty($this->cloudinary_url)) {
-            return $this->cloudinary_url;
+        $image = $this->image;
+
+        if (!empty($image?->cloudinary_url)) {
+            return $image->cloudinary_url;
         }
 
-        if (!empty($this->image_data)) {
+        if ($image?->hasLocalCopy()) {
             return route('products.image', $this->id);
         }
 
         return null;
     }
 
-    public function getBase64DataUriAttribute(): ?string
+    /**
+     * One-to-One. Selects every column except the blob (`data`); the foreign key must be
+     * included for Eloquent to match rows. Use ProductImage directly to read the blob.
+     */
+    public function image(): HasOne
     {
-        if (empty($this->image_data)) {
-            return null;
-        }
+        return $this->hasOne(ProductImage::class)->select([
+            'product_images.id',
+            'product_images.product_id',
+            'product_images.mime',
+            'product_images.cloudinary_url',
+            'product_images.cloudinary_public_id',
+        ]);
+    }
 
-        $mime = $this->image_mime ?? 'image/jpeg';
-        return "data:{$mime};base64,{$this->image_data}";
+    /** Create or replace this product's image. Pass nulls for parts that do not exist. */
+    public function storeImage(?string $base64Data, ?string $mime, ?string $cloudinaryUrl, ?string $cloudinaryPublicId): void
+    {
+        ProductImage::updateOrCreate(
+            ['product_id' => $this->id],
+            [
+                'data' => $base64Data,
+                'mime' => $base64Data !== null ? ($mime ?? 'image/jpeg') : null,
+                'cloudinary_url' => $cloudinaryUrl,
+                'cloudinary_public_id' => $cloudinaryPublicId,
+            ]
+        );
+
+        $this->unsetRelation('image');
+        $this->load('image');
+    }
+
+    public function removeImage(): void
+    {
+        ProductImage::where('product_id', $this->id)->delete();
+
+        $this->setRelation('image', null);
     }
 
     public function category(): BelongsTo
@@ -72,6 +108,12 @@ class Product extends Model
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);
+    }
+
+    /** Newest first; `id` breaks ties so pagination is stable (served by the created_at indexes). */
+    public function scopeNewestFirst(Builder $query): Builder
+    {
+        return $query->latest()->latest('id');
     }
 
     public function scopeLowStock(Builder $query): Builder

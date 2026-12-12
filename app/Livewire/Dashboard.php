@@ -26,7 +26,7 @@ class Dashboard extends Component
         });
 
         $recentMovements = StockMovement::with(['product', 'user'])
-            ->latest()
+            ->newestFirst()
             ->take(10)
             ->get();
 

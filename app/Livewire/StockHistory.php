@@ -54,7 +54,7 @@ class StockHistory extends Component
         $this->authorize('viewHistory', StockMovement::class);
 
         $query = StockMovement::with(['product.category', 'user'])
-            ->latest();
+            ->newestFirst();
 
         if (!empty($this->productId)) {
             $query->forProduct($this->productId);

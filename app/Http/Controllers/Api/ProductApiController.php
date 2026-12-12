@@ -9,6 +9,7 @@ use App\Services\CloudinaryService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class ProductApiController extends Controller
@@ -16,7 +17,7 @@ class ProductApiController extends Controller
     use AuthorizesRequests;
     public function index(Request $request): AnonymousResourceCollection
     {
-        $query = Product::with('category')->latest();
+        $query = Product::with('category')->newestFirst();
 
         if ($request->filled('search')) {
             $query->search($request->search);
@@ -42,7 +43,7 @@ class ProductApiController extends Controller
     {
         $products = Product::with('category')
             ->lowStock()
-            ->latest()
+            ->newestFirst()
             ->paginate($request->integer('per_page', 15));
 
         return ProductResource::collection($products);
@@ -80,19 +81,23 @@ class ProductApiController extends Controller
             }
         }
 
-        $product = Product::create([
-            'category_id' => $validated['category_id'],
-            'name' => $validated['name'],
-            'sku' => strtoupper($validated['sku']),
-            'description' => $validated['description'] ?? null,
-            'selling_price' => $validated['selling_price'],
-            'quantity' => $validated['quantity'],
-            'low_stock_threshold' => $validated['low_stock_threshold'],
-            'image_data' => $imageData,
-            'image_mime' => $imageMime,
-            'cloudinary_url' => $cloudinaryUrl,
-            'cloudinary_public_id' => $cloudinaryPublicId,
-        ]);
+        $product = DB::transaction(function () use ($validated, $imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId) {
+            $product = Product::create([
+                'category_id' => $validated['category_id'],
+                'name' => $validated['name'],
+                'sku' => strtoupper($validated['sku']),
+                'description' => $validated['description'] ?? null,
+                'selling_price' => $validated['selling_price'],
+                'quantity' => $validated['quantity'],
+                'low_stock_threshold' => $validated['low_stock_threshold'],
+            ]);
+
+            if ($imageData !== null || $cloudinaryUrl !== null) {
+                $product->storeImage($imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId);
+            }
+
+            return $product;
+        });
 
         $product->load('category');
 
@@ -125,24 +130,32 @@ class ProductApiController extends Controller
             'low_stock_threshold' => $validated['low_stock_threshold'],
         ];
 
+        $newImage = null;
+
         if ($request->hasFile('image')) {
             $file = $request->file('image');
 
-            if ($product->cloudinary_public_id) {
-                $cloudinaryService->destroy($product->cloudinary_public_id);
+            if ($product->image?->cloudinary_public_id) {
+                $cloudinaryService->destroy($product->image->cloudinary_public_id);
             }
-
-            $updateData['image_data'] = base64_encode(file_get_contents($file->getRealPath()));
-            $updateData['image_mime'] = $file->getMimeType();
 
             $cloudResult = $cloudinaryService->upload($file, 'products');
-            if ($cloudResult) {
-                $updateData['cloudinary_url'] = $cloudResult['secure_url'];
-                $updateData['cloudinary_public_id'] = $cloudResult['public_id'];
-            }
+
+            $newImage = [
+                base64_encode(file_get_contents($file->getRealPath())),
+                $file->getMimeType(),
+                $cloudResult['secure_url'] ?? null,
+                $cloudResult['public_id'] ?? null,
+            ];
         }
 
-        $product->update($updateData);
+        DB::transaction(function () use ($product, $updateData, $newImage) {
+            $product->update($updateData);
+
+            if ($newImage) {
+                $product->storeImage(...$newImage);
+            }
+        });
         $product->load('category');
 
         return response()->json([
@@ -155,8 +168,8 @@ class ProductApiController extends Controller
     {
         $this->authorize('delete', $product);
 
-        if ($product->cloudinary_public_id) {
-            $cloudinaryService->destroy($product->cloudinary_public_id);
+        if ($product->image?->cloudinary_public_id) {
+            $cloudinaryService->destroy($product->image->cloudinary_public_id);
         }
 
         $product->delete();

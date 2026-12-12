@@ -25,7 +25,7 @@ class ProductResource extends JsonResource
             'quantity' => $this->quantity,
             'low_stock_threshold' => $this->low_stock_threshold,
             'is_low_stock' => $this->isLowStock(),
-            'has_image' => !empty($this->image_data),
+            'has_image' => $this->image?->hasLocalCopy() ?? false,
             'image_url' => $this->image_url,
             'category' => new CategoryResource($this->whenLoaded('category')),
             'created_at' => $this->created_at?->toIso8601String(),

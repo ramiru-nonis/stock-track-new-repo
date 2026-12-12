@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -69,14 +70,38 @@ class StockMovement extends Model
         return $query->where('user_id', $userId);
     }
 
+    /**
+     * Inclusive date range. Compares the raw column against day boundaries instead of
+     * wrapping it in DATE(), which would stop MySQL from using the created_at indexes.
+     */
     public function scopeDateRange(Builder $query, ?string $fromDate, ?string $toDate): Builder
     {
-        if (!empty($fromDate)) {
-            $query->whereDate('created_at', '>=', $fromDate);
+        if ($from = static::parseDay($fromDate)) {
+            $query->where('created_at', '>=', $from->startOfDay());
         }
-        if (!empty($toDate)) {
-            $query->whereDate('created_at', '<=', $toDate);
+        if ($to = static::parseDay($toDate)) {
+            $query->where('created_at', '<=', $to->endOfDay());
         }
         return $query;
+    }
+
+    /** Filters come from the URL, so an unparseable date means "no filter", not an error page. */
+    private static function parseDay(?string $date): ?Carbon
+    {
+        if (empty($date)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($date);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** Newest first; `id` breaks ties so pagination is stable (served by the created_at index). */
+    public function scopeNewestFirst(Builder $query): Builder
+    {
+        return $query->latest()->latest('id');
     }
 }
