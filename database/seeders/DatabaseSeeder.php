@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\StockMovement;
+use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -132,5 +133,21 @@ class DatabaseSeeder extends Seeder
                 'note' => 'Counter sale cash receipt #1004',
             ]);
         }
+
+        // 6. Suppliers (Many-to-Many with products; the link carries price / SKU / lead time)
+        $lanka = Supplier::firstOrCreate(['name' => 'Lanka Wholesale'], ['contact_name' => 'Nimal Perera', 'email' => 'orders@lankawholesale.test', 'phone' => '+94 11 234 5678']);
+        $island = Supplier::firstOrCreate(['name' => 'Island Imports'], ['contact_name' => 'Ayesha Fernando', 'email' => 'sales@islandimports.test', 'phone' => '+94 11 876 5432']);
+
+        $links = [
+            ['BEV-TEA-001', $lanka, 700.00, 'LW-TEA-250', 3, true],
+            ['BEV-TEA-001', $island, 720.00, 'II-BT-250', 7, false],
+            ['GROC-RICE-001', $lanka, 2400.00, 'LW-RICE-5K', 2, true],
+            ['ELEC-USBC-002', $island, 800.00, 'II-USBC-2M', 14, true],
+        ];
+
+        foreach ($links as [$sku, $supplier, $cost, $supplierSku, $leadDays, $preferred]) {
+            Product::where('sku', $sku)->first()?->attachSupplier($supplier, $cost, $supplierSku, $leadDays, $preferred);
+        }
+
     }
 }

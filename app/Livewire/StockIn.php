@@ -68,7 +68,7 @@ class StockIn extends Component
         $this->authorize('viewAny', StockMovement::class);
 
         $selectedProduct = $this->product_id ? Product::find($this->product_id) : null;
-        $products = Product::with('category')->orderBy('name')->get();
+        $products = Product::with('category')->alphabetical()->get();
 
         return view('livewire.stock-in', [
             'products' => $products,

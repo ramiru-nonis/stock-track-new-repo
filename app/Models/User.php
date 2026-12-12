@@ -3,8 +3,12 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -127,8 +131,96 @@ class User extends Authenticatable
         return $this->role === 'staff';
     }
 
+    // --- Relationships ----------------------------------------------------------------
+
+    /** One-to-Many: the stock movements this person recorded. */
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);
+    }
+
+    /** "Has one of many": the most recent movement this person recorded. */
+    public function latestMovement(): HasOne
+    {
+        return $this->hasOne(StockMovement::class)->latestOfMany();
+    }
+
+    /**
+     * Many-to-Many through the ledger: every product this person has ever moved.
+     * `stock_movements` is the pivot table, so no extra table is needed. A product appears
+     * once however many times it was moved.
+     */
+    public function handledProducts(): BelongsToMany
+    {
+        return $this->belongsToMany(Product::class, 'stock_movements')->distinct();
+    }
+
+    // --- Accessors & mutators -----------------------------------------------------------
+
+    protected function name(): Attribute
+    {
+        return Attribute::set(fn (string $value) => trim($value));
+    }
+
+    /** E-mails are stored lower-case and trimmed, so "Ann@Shop.com " and "ann@shop.com" are one account. */
+    protected function email(): Attribute
+    {
+        return Attribute::set(fn (string $value) => strtolower(trim($value)));
+    }
+
+    /** "Store Assistant" -> "SA" */
+    protected function initials(): Attribute
+    {
+        return Attribute::get(fn () => Str::of($this->name)
+            ->explode(' ')
+            ->filter()
+            ->take(2)
+            ->map(fn (string $part) => Str::upper(Str::substr($part, 0, 1)))
+            ->implode(''));
+    }
+
+    protected function roleLabel(): Attribute
+    {
+        return Attribute::get(fn () => ucfirst((string) $this->role));
+    }
+
+    // --- Scopes -------------------------------------------------------------------------
+
+    public function scopeOwners(Builder $query): Builder
+    {
+        return $query->where('role', 'owner');
+    }
+
+    public function scopeStaff(Builder $query): Builder
+    {
+        return $query->where('role', 'staff');
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('is_active', true);
+    }
+
+    /** Invited but has not set a password yet. */
+    public function scopePendingInvitation(Builder $query): Builder
+    {
+        return $query->whereNotNull('invitation_token');
+    }
+
+    public function scopeAlphabetical(Builder $query): Builder
+    {
+        return $query->orderBy('name');
+    }
+
+    public function scopeSearch(Builder $query, ?string $term): Builder
+    {
+        if (blank($term)) {
+            return $query;
+        }
+
+        return $query->where(function (Builder $q) use ($term) {
+            $q->where('name', 'like', '%' . $term . '%')
+                ->orWhere('email', 'like', '%' . $term . '%');
+        });
     }
 }

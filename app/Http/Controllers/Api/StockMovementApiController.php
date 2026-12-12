@@ -20,21 +20,10 @@ class StockMovementApiController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $query = StockMovement::with(['product.category', 'user'])->newestFirst();
-
-        if ($request->filled('product_id')) {
-            $query->forProduct($request->product_id);
-        }
-
-        if ($request->filled('type')) {
-            $query->ofType($request->type);
-        }
-
-        if ($request->filled('reason')) {
-            $query->ofReason($request->reason);
-        }
-
-        $movements = $query->paginate($request->integer('per_page', 15));
+        $movements = StockMovement::with(['product.category', 'user'])
+            ->newestFirst()
+            ->filter($request->only(['product_id', 'type', 'reason']))
+            ->paginate($request->integer('per_page', 15));
 
         return StockMovementResource::collection($movements);
     }

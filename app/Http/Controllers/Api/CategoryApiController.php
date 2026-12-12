@@ -16,7 +16,7 @@ class CategoryApiController extends Controller
     public function index(Request $request): AnonymousResourceCollection
     {
         $categories = Category::withCount('products')
-            ->orderBy('name')
+            ->alphabetical()
             ->paginate($request->integer('per_page', 15));
 
         return CategoryResource::collection($categories);

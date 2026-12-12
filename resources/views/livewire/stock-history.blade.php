@@ -31,7 +31,7 @@
             <select wire:model.live="userId" class="w-full text-xs py-2 border rounded-lg dark:bg-gray-700 dark:text-white border-gray-300 dark:border-gray-600">
                 <option value="">All Users</option>
                 @foreach($users as $usr)
-                    <option value="{{ $usr->id }}">{{ $usr->name }} ({{ ucfirst($usr->role) }})</option>
+                    <option value="{{ $usr->id }}">{{ $usr->name }} ({{ $usr->role_label }})</option>
                 @endforeach
             </select>
         </div>
@@ -110,7 +110,7 @@
                                 <span class="px-2 py-0.5 rounded text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300">&darr; OUT</span>
                             @endif
                         </td>
-                        <td class="px-6 py-4 capitalize font-semibold">{{ $mv->reason }}</td>
+                        <td class="px-6 py-4 capitalize font-semibold">{{ $mv->reason_label }}</td>
                         <td class="px-6 py-4 font-mono font-bold">{{ $mv->quantity }}</td>
                         <td class="px-6 py-4 text-xs font-medium text-gray-900 dark:text-white">
                             {{ $mv->user?->name ?? 'System/Deactivated User' }}

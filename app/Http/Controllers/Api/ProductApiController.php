@@ -17,17 +17,10 @@ class ProductApiController extends Controller
     use AuthorizesRequests;
     public function index(Request $request): AnonymousResourceCollection
     {
-        $query = Product::with('category')->newestFirst();
-
-        if ($request->filled('search')) {
-            $query->search($request->search);
-        }
-
-        if ($request->filled('category_id')) {
-            $query->where('category_id', $request->category_id);
-        }
-
-        $products = $query->paginate($request->integer('per_page', 15));
+        $products = Product::with('category')
+            ->newestFirst()
+            ->filter($request->only(['search', 'category_id']))
+            ->paginate($request->integer('per_page', 15));
 
         return ProductResource::collection($products);
     }
@@ -85,7 +78,7 @@ class ProductApiController extends Controller
             $product = Product::create([
                 'category_id' => $validated['category_id'],
                 'name' => $validated['name'],
-                'sku' => strtoupper($validated['sku']),
+                'sku' => $validated['sku'],
                 'description' => $validated['description'] ?? null,
                 'selling_price' => $validated['selling_price'],
                 'quantity' => $validated['quantity'],
@@ -124,7 +117,7 @@ class ProductApiController extends Controller
         $updateData = [
             'category_id' => $validated['category_id'],
             'name' => $validated['name'],
-            'sku' => strtoupper($validated['sku']),
+            'sku' => $validated['sku'],
             'description' => $validated['description'] ?? null,
             'selling_price' => $validated['selling_price'],
             'low_stock_threshold' => $validated['low_stock_threshold'],

@@ -124,7 +124,7 @@
                             </span>
                             @endif
                         </td>
-                        <td class="px-6 py-4 capitalize font-medium text-[#1F2937] dark:text-[#F8FAFC]">{{ $movement->reason }}</td>
+                        <td class="px-6 py-4 capitalize font-medium text-[#1F2937] dark:text-[#F8FAFC]">{{ $movement->reason_label }}</td>
                         <td class="px-6 py-4 font-mono font-bold text-[#1F2937] dark:text-[#F8FAFC]">{{ $movement->quantity }}</td>
                         <td class="px-6 py-4 text-xs font-medium text-[#64748B] dark:text-[#CBD5E1]">
                             {{ $movement->user?->name ?? 'System/Deactivated' }}

@@ -53,33 +53,20 @@ class StockHistory extends Component
     {
         $this->authorize('viewHistory', StockMovement::class);
 
-        $query = StockMovement::with(['product.category', 'user'])
-            ->newestFirst();
-
-        if (!empty($this->productId)) {
-            $query->forProduct($this->productId);
-        }
-
-        if (!empty($this->userId)) {
-            $query->forUser($this->userId);
-        }
-
-        if (!empty($this->type)) {
-            $query->ofType($this->type);
-        }
-
-        if (!empty($this->reason)) {
-            $query->ofReason($this->reason);
-        }
-
-        if (!empty($this->fromDate) || !empty($this->toDate)) {
-            $query->dateRange($this->fromDate, $this->toDate);
-        }
-
         return view('livewire.stock-history', [
-            'movements' => $query->paginate(15),
-            'products' => Product::withTrashed()->orderBy('name')->get(),
-            'users' => User::withTrashed()->orderBy('name')->get(),
+            'movements' => StockMovement::with(['product.category', 'user'])
+                ->newestFirst()
+                ->filter([
+                    'product_id' => $this->productId,
+                    'user_id' => $this->userId,
+                    'type' => $this->type,
+                    'reason' => $this->reason,
+                    'from' => $this->fromDate,
+                    'to' => $this->toDate,
+                ])
+                ->paginate(15),
+            'products' => Product::withTrashed()->alphabetical()->get(),
+            'users' => User::withTrashed()->alphabetical()->get(),
         ]);
     }
 }

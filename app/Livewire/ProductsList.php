@@ -161,7 +161,7 @@ class ProductsList extends Component
 
             $updateData = [
                 'name' => $validated['name'],
-                'sku' => strtoupper($validated['sku']),
+                'sku' => $validated['sku'],
                 'category_id' => $validated['category_id'],
                 'description' => $validated['description'] ?? null,
                 'selling_price' => $validated['selling_price'],
@@ -181,7 +181,7 @@ class ProductsList extends Component
             DB::transaction(function () use ($validated, $imageData, $imageMime, $cloudinaryUrl, $cloudinaryPublicId) {
                 $product = Product::create([
                     'name' => $validated['name'],
-                    'sku' => strtoupper($validated['sku']),
+                    'sku' => $validated['sku'],
                     'category_id' => $validated['category_id'],
                     'description' => $validated['description'] ?? null,
                     'selling_price' => $validated['selling_price'],
@@ -230,18 +230,11 @@ class ProductsList extends Component
     #[Layout('layouts.app')]
     public function render(ExchangeRateService $exchangeRateService): View
     {
-        $query = Product::with('category')->newestFirst();
-
-        if (!empty($this->search)) {
-            $query->search($this->search);
-        }
-
-        if (!empty($this->categoryFilter)) {
-            $query->where('category_id', $this->categoryFilter);
-        }
-
-        $products = $query->paginate(10);
-        $categories = Category::orderBy('name')->get();
+        $products = Product::with('category')
+            ->newestFirst()
+            ->filter(['search' => $this->search, 'category_id' => $this->categoryFilter])
+            ->paginate(10);
+        $categories = Category::alphabetical()->get();
         $usdRate = $exchangeRateService->getRate('LKR', 'USD');
 
         return view('livewire.products-list', [
