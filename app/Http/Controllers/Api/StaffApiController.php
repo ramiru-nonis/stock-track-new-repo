@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Staff\InviteStaff;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\User;
@@ -9,7 +10,6 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Support\Facades\Hash;
 
 class StaffApiController extends Controller
 {
@@ -25,26 +25,22 @@ class StaffApiController extends Controller
         return UserResource::collection($staff);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, InviteStaff $inviteStaff): JsonResponse
     {
         $this->authorize('create', User::class);
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
-            'password' => 'required|string|min:8',
         ]);
 
-        $staff = User::create([
-            'name' => $validated['name'],
-            'email' => strtolower($validated['email']),
-            'password' => Hash::make($validated['password']),
-            'role' => 'staff',
-            'is_active' => true,
-        ]);
+        [$staff, $sent] = $inviteStaff->invite($request->user(), $validated['name'], $validated['email']);
 
         return response()->json([
-            'message' => 'Staff account created successfully via API.',
+            'message' => $sent
+                ? 'Staff account created via API. An invitation email was sent.'
+                : 'Staff account created via API, but the invitation email could not be sent.',
+            'invitation_sent' => $sent,
             'data' => new UserResource($staff),
         ], 201);
     }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\StaffActivationController;
 use App\Http\Middleware\EnsureOwner;
 use App\Livewire\CategoriesList;
 use App\Livewire\Dashboard;
@@ -14,6 +15,12 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     return redirect()->route('dashboard');
 });
+
+// Staff invitation: set a password via the single-use link e-mailed by the owner
+Route::get('/staff/activate/{token}', [StaffActivationController::class, 'show'])
+    ->middleware('throttle:20,1')->name('staff.activate');
+Route::post('/staff/activate/{token}', [StaffActivationController::class, 'store'])
+    ->middleware('throttle:10,1')->name('staff.activate.store');
 
 Route::middleware([
     'auth:sanctum',

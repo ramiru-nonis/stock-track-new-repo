@@ -2,10 +2,11 @@
 
 namespace App\Livewire;
 
+use App\Actions\Staff\InviteStaff;
 use App\Models\User;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -22,8 +23,6 @@ class StaffManagement extends Component
     public bool $showModal = false;
     public string $name = '';
     public string $email = '';
-    public string $password = '';
-    public string $password_confirmation = '';
 
     public bool $showDeactivateModal = false;
     public ?int $deactivatingUserId = null;
@@ -33,7 +32,6 @@ class StaffManagement extends Component
         return [
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
-            'password' => 'required|string|min:8|confirmed',
         ];
     }
 
@@ -47,28 +45,44 @@ class StaffManagement extends Component
         $this->authorize('create', User::class);
 
         $this->resetValidation();
-        $this->reset(['name', 'email', 'password', 'password_confirmation']);
+        $this->reset(['name', 'email']);
         $this->showModal = true;
     }
 
-    public function createStaff(): void
+    public function createStaff(InviteStaff $inviteStaff): void
     {
         $this->authorize('create', User::class);
 
         $validated = $this->validate();
 
-        User::create([
-            'name' => $validated['name'],
-            'email' => strtolower($validated['email']),
-            'password' => Hash::make($validated['password']),
-            'role' => 'staff', // Forced to staff role strictly
-            'is_active' => true,
-        ]);
+        [$staff, $sent] = $inviteStaff->invite(Auth::user(), $validated['name'], $validated['email']);
 
-        session()->flash('message', 'Staff account created successfully.');
-        $this->reset(['name', 'email', 'password', 'password_confirmation']);
+        if ($sent) {
+            session()->flash('message', "Staff account created. An invitation email was sent to {$staff->email}.");
+        } else {
+            session()->flash('error', "Staff account created, but the invitation email to {$staff->email} could not be sent. Use \"Resend invitation\" to try again.");
+        }
+
+        $this->reset(['name', 'email']);
         $this->resetValidation();
         $this->showModal = false;
+    }
+
+    public function resendInvitation(int $id, InviteStaff $inviteStaff): void
+    {
+        $user = User::findOrFail($id);
+        $this->authorize('update', $user);
+
+        if (! $user->isStaff() || ! $user->hasPendingInvitation() || ! $user->is_active) {
+            session()->flash('error', 'This account has no pending invitation.');
+            return;
+        }
+
+        if ($inviteStaff->send($user, Auth::user())) {
+            session()->flash('message', "A new invitation email was sent to {$user->email}.");
+        } else {
+            session()->flash('error', "The invitation email to {$user->email} could not be sent. Please try again.");
+        }
     }
 
     public function confirmDeactivate(int $id): void

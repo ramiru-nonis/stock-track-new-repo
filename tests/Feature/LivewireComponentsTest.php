@@ -85,8 +85,6 @@ class LivewireComponentsTest extends TestCase
             ->call('openCreateModal')
             ->set('name', 'John Doe')
             ->set('email', 'john@example.com')
-            ->set('password', 'password123')
-            ->set('password_confirmation', 'password123')
             ->call('createStaff')
             ->assertHasNoErrors()
             ->assertSet('showModal', false);

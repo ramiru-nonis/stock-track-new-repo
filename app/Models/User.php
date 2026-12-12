@@ -8,12 +8,16 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Jetstream\HasProfilePhoto;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
+    /** Days a staff invitation link stays valid. */
+    public const INVITATION_VALID_DAYS = 7;
+
     use HasApiTokens;
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasFactory;
@@ -43,6 +47,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'invitation_token',
         'two_factor_recovery_codes',
         'two_factor_secret',
     ];
@@ -65,6 +70,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'invitation_expires_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
         ];
@@ -73,6 +79,35 @@ class User extends Authenticatable
     public function isOwner(): bool
     {
         return $this->role === 'owner';
+    }
+
+    /**
+     * Generate a fresh single-use activation token, store only its hash, and
+     * return the plain token (to be put in the invitation e-mail).
+     */
+    public function issueInvitationToken(): string
+    {
+        $plain = Str::random(64);
+
+        $this->forceFill([
+            'invitation_token' => hash('sha256', $plain),
+            'invitation_expires_at' => now()->addDays(self::INVITATION_VALID_DAYS),
+        ])->save();
+
+        return $plain;
+    }
+
+    public function hasPendingInvitation(): bool
+    {
+        return $this->invitation_token !== null;
+    }
+
+    public static function findByInvitationToken(string $plain): ?self
+    {
+        return static::where('invitation_token', hash('sha256', $plain))
+            ->where('invitation_expires_at', '>', now())
+            ->where('is_active', true)
+            ->first();
     }
 
     public function isStaff(): bool

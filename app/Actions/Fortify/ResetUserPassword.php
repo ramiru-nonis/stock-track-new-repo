@@ -27,6 +27,9 @@ class ResetUserPassword implements ResetsUserPasswords
 
         $user->forceFill([
             'password' => Hash::make($input['password']),
+            // Resetting via the e-mailed link proves mailbox ownership: it also completes any pending invitation.
+            'invitation_token' => null,
+            'invitation_expires_at' => null,
         ])->save();
     }
 }
