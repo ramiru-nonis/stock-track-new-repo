@@ -200,9 +200,9 @@ Proof: `tests/Feature/EloquentModelsTest.php` (34 tests).
 ## 03. API Authentication – Laravel Sanctum
 
 - `POST /api/login` returns a **bearer token** (`token`, `token_type`, `expires_at`, `abilities`, `user`). The token is shown once; only its SHA-256 hash is stored; it starts with `sst_` so leaked tokens can be detected by secret scanners.
-- Tokens **expire after 8 hours**, are limited to 10 per user and one per device name, and are revoked on logout, password change, deactivation or deletion.
+- Tokens **expire after 7 days** (`SANCTUM_EXPIRATION`, in minutes), are limited to 10 per user and one per device name, and are revoked on logout, password change, deactivation or deletion.
 - **Abilities (least privilege):** owner tokens get `*`; staff tokens get `products:read`, `categories:read`, `stock:write`. Each route requires an ability **and** the user's role policy must agree.
-- Every protected route runs `throttle:api` (60/min) → `auth:sanctum` → `api.active` → `abilities:…`.
+- Every protected route runs `throttle:api` (120/min per user) → `auth:sanctum` → `api.active` → `abilities:…`.
 
 ## 04. External Libraries – Livewire
 
@@ -310,68 +310,123 @@ The same scenarios are automated in `tests/Feature/ApiSecurityTest.php` and `San
 
 # Security Documentation & Implementation
 
-*(Full detail with attack examples: `docs/SECURITY.md`.)*
+*(Complete detail — threat register, attack walk-throughs, vulnerable-vs-safe code, manual demos: **`docs/SECURITY.md`**.)*
 
-## 01. Security Threats Identified
+## 01. Security Threats Identified (Threat Model)
 
-Threat model method: **STRIDE**. Assets: owner account/token, stock quantities and audit log, prices, user data, secrets (`APP_KEY`, DB, API keys), availability.
+Method: **STRIDE** applied to the data-flow *browser / mobile app → middleware → Livewire or API controller → policy → Eloquent → MySQL*. Everything that crosses the internet boundary (form fields, query strings, JSON, headers, URL ids, uploads, Livewire state) is treated as **untrusted**.
 
-| Threat | How an attacker would exploit it |
-| :--- | :--- |
-| **SQL injection** | Typing `'; DROP TABLE products; --` or `' OR 1=1 --` into a search box |
-| **CSRF** | A malicious website auto-submits a form to the shop's URL using the logged-in owner's cookie |
-| **XSS** | Saving `<script>…</script>` as a product name to steal sessions |
-| **Brute force / credential stuffing** | Scripted password guessing against `/login` and `/api/login` |
-| **Broken access control / privilege escalation** | Staff calls owner URLs/endpoints, adds `role=owner` to a request, reuses an over-powered token |
-| **Stolen or leaked API token** | Token found in a log, URL or lost device |
-| **Race condition** | Two staff sell the last unit at the same instant → negative stock |
-| **Malicious upload** | Non-image or huge file |
-| **Information leakage** | Debug mode in production, tokens in cache, e-mails revealing passwords |
-| **Clickjacking / MIME sniffing** | Site embedded in a hidden iframe |
-| **Denial of service** | Request flooding, huge `per_page` |
+**Assets:** owner account / API token, stock quantities and the audit ledger, prices, user data, secrets (`APP_KEY`, DB, API keys), availability.
+**Attackers considered:** anonymous internet user, malicious website (via the victim's browser), malicious staff member, holder of a stolen token, careless misconfiguration.
+
+Each threat is rated **Likelihood × Impact** (L/M/H); "residual" is the risk left *after* the mitigation.
+
+| ID | Threat | How an attacker would exploit it | L × I | Residual |
+| :-- | :--- | :--- | :-: | :-: |
+| T1 | **SQL injection** | Types `' OR 1=1 --` or `'; DROP TABLE products; --` into a search box / API parameter hoping it is pasted into SQL | H × H | Low |
+| T2 | **CSRF** | A malicious website auto-submits a form to the shop's URL; the logged-in owner's browser attaches the session cookie | M × H | Low |
+| T3 | **XSS** | Saves `<script>…</script>` as a product name to run code in the owner's browser | M × H | Low |
+| T4 | **Brute force / credential stuffing** | Scripted password guessing against `/login` and `/api/login` | H × H | Low–Med |
+| T5 | **Broken access control / privilege escalation** | Staff calls owner URLs/endpoints, edits ids, adds `role=owner` to a request | H × H | Low |
+| T6 | **Stolen or leaked API token** | Token found in a log, URL or lost device | M × H | Low–Med |
+| T7 | **Race condition** | Two staff sell the last unit at the same instant → negative stock | M × M | Low |
+| T8 | **Malicious upload** | Non-image or huge file | M × M | Low |
+| T9 | **Information leakage** | Debug mode in production, secrets in Git, passwords by e-mail | M × H | Med |
+| T10 | **Clickjacking / MIME sniffing** | Site embedded in a hidden iframe | L × M | Low |
+| T11 | **Denial of service** | Request flooding, huge `per_page`, `%%%%` search wildcards | M × M | Low–Med |
+| T12 | **Repudiation** | Staff denies or alters a stock change | M × M | Low |
+| T13 | **Open self-registration** | Anyone creates a (staff) account | H × M | Med |
+| T14 | **Eavesdropping** | Credentials sent over plain HTTP | M × H | Low |
+| T15 | **Vulnerable dependencies** | Known CVE in a package | M × H | Med |
 
 ## 02. Mitigation Strategies Implemented
 
 | Threat | Mitigation | Where |
 | :--- | :--- | :--- |
-| SQL injection | Eloquent / PDO **bound parameters** everywhere; LIKE wildcards escaped; all raw SQL uses constants only | `App\Support\Search`, models |
-| CSRF | Laravel CSRF token on every state-changing web request (`@csrf`, Livewire `X-CSRF-TOKEN`) → forged request gets **419**; `SameSite=Lax`, `HttpOnly` cookie; API uses bearer tokens, not cookies | `web` middleware group, `config/session.php` |
-| XSS | Blade `{{ }}` auto-escaping, validation, `HttpOnly` cookie, `nosniff` | views |
-| Brute force | Login limited to 5/min per e-mail+IP; identical `401` for unknown e-mail / wrong password / inactive account | `FortifyServiceProvider`, `AppServiceProvider` |
-| Access control | 3 layers: route middleware, **policies**, **token abilities**; `is_active` checked on every request | `routes/*.php`, `app/Policies`, `EnsureApiUserIsActive` |
-| Privilege escalation | `role` is never read from input (staff are always created as `staff`) | `StaffManagement`, `StaffApiController` |
-| Token theft | 8 h expiry, SHA-256 storage, `sst_` prefix, revoke on password change/deactivation, never accepted in the query string | `config/sanctum.php`, `User` model |
+| SQL injection | Eloquent / PDO **bound parameters** (SQL text and data are sent separately); one central LIKE helper that binds the term, **escapes `%`/`_` wildcards**, casts to string and caps at 100 chars; no concatenated SQL anywhere; raw SQL only with constants; route-model binding; validation; `$fillable` | `App\Support\Search`, `Product` / `Category` / `User` / `Supplier` scopes |
+| CSRF | Laravel CSRF token on every state-changing web request (`@csrf`, `csrf-token` meta tag, Livewire `X-CSRF-TOKEN`) → forged request gets **419**; `SameSite=Lax` + `HttpOnly` cookie; no state change on `GET`; API uses Bearer tokens, never cookies | `web` middleware group (`ValidateCsrfToken`), `config/session.php`, Blade forms |
+| XSS | Blade `{{ }}` auto-escaping, validation, `HttpOnly` cookie, `nosniff`, Content-Security-Policy | views, `SecurityHeaders` |
+| Brute force | Web login 5/min per e-mail+IP; API login 5/min per e-mail+IP and 20/min per IP; identical `401` for unknown e-mail / wrong password / inactive account | `FortifyServiceProvider`, `AppServiceProvider` |
+| Access control | 3 layers: route middleware, **policies**, **token abilities**; `is_active` checked on every API request | `routes/*.php`, `app/Policies`, `EnsureApiUserIsActive` |
+| Privilege escalation | `role` is never read from input (staff are always created as `staff`) | `InviteStaff`, `StaffApiController` |
+| Token theft | 7-day expiry (configurable), SHA-256 storage, `sst_` prefix, revoked on password change / deactivation / logout, never accepted in the query string | `config/sanctum.php`, `AuthController` |
 | Race condition | `DB::transaction` + `lockForUpdate()` | `StockService` |
-| Upload abuse | `image|max:2048` validation | `ProductsList`, `ProductApiController` |
-| Information leakage | `.env` git-ignored, `no-store` cache header on API, JSON-only errors, passwords never e-mailed | `.gitignore`, `ApiDefaults`, `StaffAccountCreated` |
-| Clickjacking etc. | `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS over HTTPS | `SecurityHeaders` middleware |
-| DoS | `throttle:api` 60/min, `per_page` ≤ 100 | `AppServiceProvider` |
+| Upload abuse | `image\|max:2048` validation, served with `nosniff` | `ProductsList`, `ProductApiController` |
+| Information leakage | `.env` git-ignored, `no-store` cache header on API, JSON-only API errors, invitation link instead of an e-mailed password, hidden model attributes | `.gitignore`, `ApiResponseHeaders`, `User::$hidden` |
+| Clickjacking etc. | `X-Frame-Options`, CSP, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS over HTTPS | `SecurityHeaders` middleware |
+| DoS | `throttle:api` 120/min per user, `per_page` ≤ 100, search term ≤ 100 chars | `AppServiceProvider`, `Controller`, `Search` |
 
-**Known remaining risks (be upfront about these):** a Cloudinary secret was committed in an earlier version (removed from the code; it must be rotated because it remains in Git history); public self-registration is enabled, so anyone can create a *staff* account; two-factor authentication is not enabled; no Content-Security-Policy header; `trustProxies` trusts all proxies. Recommendations are in `docs/SECURITY.md` §9.
+### CSRF in detail
+
+**The attack.** Browsers attach cookies automatically to every request sent to a site, whichever page triggered it. So while the owner is logged in to `stock.example.com`, a hidden form on `evil.example` can `POST` to `https://stock.example.com/staff`; the cookie is attached and a server that checks only "is there a valid session?" obeys. The attacker never sees the cookie — they only need the victim to open a page.
+
+```html
+<!-- attacker's page -->
+<form id="f" action="https://stock.example.com/staff" method="POST">
+  <input name="email" value="mallory@evil.example">
+</form>
+<script>document.getElementById('f').submit()</script>
+```
+
+**The Laravel defence.** Laravel stores a secret random token in the session and refuses any `POST/PUT/PATCH/DELETE` that does not echo it back (form field `_token` or header `X-CSRF-TOKEN`). The attacker's page cannot read the token (same-origin policy), so the forged request is answered with **HTTP 419 Page Expired** and nothing runs.
+
+```blade
+<form method="POST" action="{{ route('staff.activate.store', $token) }}">
+    @csrf   {{-- renders <input type="hidden" name="_token" value="..."> --}}
+    ...
+</form>
+```
+Layered on top: `SameSite=Lax` (the browser does not even send the cookie on a cross-site `POST`), and the API ignores cookies entirely (Bearer tokens), so it cannot be forged cross-site.
+
+### SQL injection in detail
+
+**The attack.** If user text is glued into the SQL string, the database cannot tell data from commands:
+
+```php
+// ❌ VULNERABLE
+DB::select("SELECT * FROM products WHERE name LIKE '%$term%'");
+```
+
+| Input | SQL the database receives | Result |
+| :--- | :--- | :--- |
+| `hammer` | `… LIKE '%hammer%'` | normal search |
+| `' OR '1'='1` | `… LIKE '%' OR '1'='1%'` | **every row** is returned |
+| `'; DROP TABLE products; --` | `… LIKE '%'; DROP TABLE products; --%'` | **table deleted** |
+| `' UNION SELECT id,email,password,… FROM users --` | `… UNION SELECT … FROM users --` | **user table dumped** |
+
+**The Laravel defence.** Eloquent / the query builder use PDO *prepared statements*: the SQL text is parsed first with a `?` placeholder, and the value is sent separately as data.
+
+```php
+// ✅ SAFE — SQL sent: select * from products where name like ?   Bindings: ["%' OR '1'='1%"]
+Product::where('name', 'like', "%$term%")->get();
+```
+The payload is just a string to search for, so it matches nothing. Limits to remember: bound parameters protect *values*, not column names or `ORDER BY` — those must come from code or a whitelist, never from the request; and `whereRaw("... $input")` / `DB::select("... $input")` are unsafe, `whereRaw('... ?', [$input])` is safe. This project's search scopes all go through `App\Support\Search`, which also escapes LIKE wildcards.
+
+**Known remaining risks (stated openly):** public self-registration is enabled, so anyone can create a *staff* account (never an owner); two-factor authentication is not enabled; the Content-Security-Policy still allows inline/eval scripts because Livewire and Alpine need them; `trustProxies` trusts all proxies; any secret that was ever committed to Git history (e.g. an earlier Cloudinary key) must be rotated because deleting it from the code does not remove it from history. Recommendations are in `docs/SECURITY.md` §6.
 
 ## 03. Security Tools & Testing
 
 | Tool | Use |
 | :--- | :--- |
-| **PHPUnit** (via `php artisan test`) | 174 automated tests including a security suite |
-| Laravel built-ins | CSRF middleware, Gates/Policies, RateLimiter, Hash, Sanctum |
-| **Postman** | Manual API security scenarios (401/403/422/429) |
-| `composer audit` / `npm audit` | Dependency vulnerability checks (run before submission) |
-| Browser developer tools | Verify response headers (`X-Frame-Options`, `Set-Cookie` flags) |
+| **PHPUnit** (via `php artisan test`) | 188 automated tests (174 pass, 14 deliberately skipped) including a dedicated security suite |
+| Laravel built-ins | CSRF middleware, Gates/Policies, RateLimiter, Hash, Sanctum, Eloquent bindings, Blade escaping |
+| **Postman** / `curl` | Manual security scenarios (401/403/419/422/429), attack demos in `docs/SECURITY.md` §5 |
+| `composer audit` / `npm audit` | Dependency vulnerability checks (run before submission and each release) |
+| Browser developer tools | Verify response headers (`X-Frame-Options`, `Content-Security-Policy`, `Set-Cookie` flags) |
 | TablePlus | Confirm that tokens are stored hashed and no plaintext passwords exist |
 
 ## 04. Test Cases (Security)
 
-Run: `php artisan test` → **160 passed, 14 skipped** (the skips are Jetstream's stock tests for features this project does not enable, e.g. e-mail verification, 2FA).
+Run: `php artisan test` → **174 passed, 14 skipped** (the skips are Jetstream's stock tests for features this project does not enable, e.g. e-mail verification, 2FA, teams). `php artisan test --filter=WebSecurityTest` runs the 28 tests below.
 
 | Test file | Tests | Examples of what is proved |
 | :--- | :-: | :--- |
-| `WebSecurityTest` | 23 (13 methods, data-driven) | Forged POST → **419**; wrong token → 419; right token accepted; **6 SQL-injection payloads** (tautology, `DROP TABLE`, `UNION SELECT`, quotes, backslash) return nothing and change nothing; payload travels as a *binding*, not in SQL text; `%`/`_` matched literally; malicious URL id → 404; security headers present; HSTS only over HTTPS |
-| `ApiSecurityTest` | 36 | Token has expiry/abilities/prefix and is stored hashed; tokens expire; same generic 401 for wrong password/unknown e-mail/inactive; login rate limit → 429; token cap per user; no token in query string; browser session cannot call API; **every route rejects anonymous requests**; every `/api` route has `auth:sanctum` + active-check + throttle; staff vs owner abilities; role policy still applies to wildcard tokens; logout/logout-all/revoke by id (never another user's); deactivation, deletion and password change revoke tokens; Stock Out too large → 422 |
+| `WebSecurityTest` | 28 | **CSRF:** forged POST → **419**; wrong token → 419; right token (field or header) accepted; login, invitation and Livewire endpoints protected; forms contain `_token`; `GET /logout` → 405; cookie `HttpOnly` + `SameSite=lax`; API unreachable with a cookie session. **SQL injection:** 6 payloads (tautology, comment, `DROP TABLE`, `UNION SELECT`, quotes, backslash) through both the API and the web search box return nothing and change nothing; payload travels as a *binding*, never in the SQL text; `%`/`_` matched literally; array/oversized input cannot crash the API; malicious URL id → 404; Supplier/Category/User search safe. **XSS:** `<script>` in a product name is escaped. **Headers:** present on web and API; HSTS only over HTTPS |
+| `ApiSecurityTest` | 34 | Token has expiry/abilities/prefix and is stored hashed; tokens expire; same generic 401 for wrong password/unknown e-mail/inactive; login rate limit → 429; token cap per user; no token in query string; browser session cannot call API; **every route rejects anonymous requests**; every `/api` route has `auth:sanctum` + active-check + throttle; staff vs owner abilities; logout/logout-all/revoke by id (never another user's); deactivation, deletion and password change revoke tokens; Stock Out too large → 422 |
 | `AuthorizationTest` | 6 | Staff cannot create/edit/delete products, categories, staff |
-| `QueuedEmailsTest` | 17 | Only active owners are mailed; alerts fire on threshold crossing only; welcome mail contains no password; mail is queued; HTML in product names is escaped; schedule entries exist |
+| `StaffInvitationTest` | 11 | Single-use invitation links, no password e-mailed |
 | `StockServiceTest` | 5 | Stock never negative; over-withdrawal refused |
-| `EloquentModelsTest` | 34 | Relationships, scopes, accessors/mutators |
+| `EloquentFeaturesTest` | 28 | Relationships, scopes, accessors/mutators |
 | `LivewireComponentsTest`, `AuthenticationTest`, `PasswordResetTest`, `RegistrationTest`, … | rest | UI components and Jetstream flows |
 
 ---
@@ -398,7 +453,7 @@ Secrets and settings live in **Railway service variables**, never in Git (`.env`
 | `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS` | SMTP (Mailtrap) |
 | `SCHEDULE_TIMEZONE=Asia/Colombo` | When scheduled e-mails fire |
 | `EXCHANGE_RATE_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | External services |
-| `SANCTUM_TOKEN_EXPIRATION=480`, `SANCTUM_TOKEN_PREFIX=sst_` | API tokens |
+| `SANCTUM_EXPIRATION=10080`, `SANCTUM_TOKEN_PREFIX=sst_` | API tokens |
 
 ## 03. HTTPS & Secure Communication
 
@@ -415,7 +470,7 @@ Secrets and settings live in **Railway service variables**, never in Git (`.env`
 
 ## 05. Production Configuration
 
-Checklist (details in `docs/SECURITY.md` §11):
+Checklist (details in `docs/SECURITY.md` §7):
 
 - [ ] `APP_ENV=production`, `APP_DEBUG=false` (no stack traces for visitors)
 - [ ] Unique `APP_KEY`; `.env` never committed

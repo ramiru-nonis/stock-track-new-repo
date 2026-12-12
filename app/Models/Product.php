@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Search;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -207,7 +208,8 @@ class Product extends Model
 
     public function scopeInCategory(Builder $query, mixed $categoryId): Builder
     {
-        return blank($categoryId) ? $query : $query->where('category_id', $categoryId);
+        // `?category_id[]=1` arrives as an array; only a scalar id is meaningful here.
+        return blank($categoryId) || !is_scalar($categoryId) ? $query : $query->where('category_id', $categoryId);
     }
 
     public function scopePriceBetween(Builder $query, ?float $min, ?float $max): Builder
@@ -225,18 +227,17 @@ class Product extends Model
         return $query->whereHas('suppliers', fn (Builder $q) => $q->whereKey($id));
     }
 
-    public function scopeSearch(Builder $query, ?string $term): Builder
+    public function scopeSearch(Builder $query, mixed $term): Builder
     {
-        if (blank($term)) {
+        if (Search::clean($term) === '') {
             return $query;
         }
 
+        // Bound + wildcard-escaped LIKE; see App\Support\Search.
         return $query->where(function (Builder $sub) use ($term) {
-            $sub->where('name', 'like', '%' . $term . '%')
-                ->orWhere('sku', 'like', '%' . $term . '%')
-                ->orWhereHas('category', function (Builder $cat) use ($term) {
-                    $cat->where('name', 'like', '%' . $term . '%');
-                });
+            Search::whereLike($sub, 'name', $term);
+            Search::orWhereLike($sub, 'sku', $term);
+            $sub->orWhereHas('category', fn (Builder $cat) => Search::whereLike($cat, 'name', $term));
         });
     }
 

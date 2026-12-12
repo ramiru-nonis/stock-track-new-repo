@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Search;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -60,9 +61,9 @@ class Category extends Model
         return $query->orderBy('name');
     }
 
-    public function scopeSearch(Builder $query, ?string $term): Builder
+    public function scopeSearch(Builder $query, mixed $term): Builder
     {
-        return blank($term) ? $query : $query->where('name', 'like', '%' . $term . '%');
+        return Search::clean($term) === '' ? $query : Search::whereLike($query, 'name', $term);
     }
 
     /** Only categories that contain at least one product that needs restocking. */

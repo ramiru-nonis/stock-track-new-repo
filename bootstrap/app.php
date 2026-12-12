@@ -3,6 +3,7 @@
 use App\Http\Middleware\ApiResponseHeaders;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\RequireApiToken;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,6 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
+
+        // Defensive response headers (clickjacking, MIME sniffing, HSTS, CSP) on web AND api.
+        $middleware->append(SecurityHeaders::class);
 
         // Every /api request: JSON only and never cached. (Rate limits are applied per route
         // group in routes/api.php, after authentication, so they can key on the token owner.)

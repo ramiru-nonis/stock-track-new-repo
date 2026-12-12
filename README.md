@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # 📦 Simple Stock Track
 
 <p align="center">
@@ -9,7 +8,7 @@
 
 ## 📖 Project Overview
 
-**Simple Stock Track** is a full-featured, multi-role web application and REST API for inventory tracking and warehouse management built with **Laravel 11**, **Livewire 3**, **Alpine.js**, and **Tailwind CSS**.
+**Simple Stock Track** is a full-featured, multi-role web application and REST API for inventory tracking and warehouse management built with **Laravel 12**, **Livewire 3**, **Alpine.js**, and **Tailwind CSS**.
 
 The system enables businesses to maintain real-time visibility over product stocks, track all inventory movements (Stock In / Stock Out), receive low-stock alerts, convert financial valuations between LKR and USD, and manage staff accounts securely with strict Role-Based Access Control (RBAC).
 
@@ -283,8 +282,7 @@ php artisan test
 ```
 **Test Results**:
 ```text
-Tests:    14 skipped, 39 passed (95 assertions)
-Duration: 15.89s
+Tests:    14 skipped, 174 passed (659 assertions)
 Status:   100% PASSING
 ```
 
@@ -299,24 +297,56 @@ Status:   100% PASSING
 
 ---
 
-## 🛡️ SECURITY CONTROLS
+## 🛡️ SECURITY
+
+> Full documentation — threat model, attack walk-throughs, vulnerable-vs-safe code and test evidence — is in **[`docs/SECURITY.md`](docs/SECURITY.md)**.
+
+### Threat model (summary)
+Method: **STRIDE** over the flow *browser / API client → middleware → Livewire or API controller → policy → Eloquent → MySQL*. Everything crossing the internet boundary is untrusted. The 15 identified threats (SQL injection, CSRF, XSS, brute force, broken access control, token theft, race conditions, uploads, information leakage, clickjacking, DoS, repudiation, open registration, eavesdropping, vulnerable dependencies) are each rated by likelihood × impact, with the mitigation and the remaining risk, in [`docs/SECURITY.md` §1](docs/SECURITY.md#1-threat-model).
+
+### CSRF protection
+*Attack:* while the owner is logged in, a malicious website silently submits a form to this app; the browser attaches the session cookie, so the request looks genuine.
+*Defence:* Laravel's CSRF middleware requires a secret per-session token (`@csrf` form field, `X-CSRF-TOKEN` header, sent automatically by Livewire) on every `POST/PUT/PATCH/DELETE`. A forged request has no token → **HTTP 419**. Backed by a `SameSite=Lax` + `HttpOnly` session cookie, no state changes on `GET`, and a cookie-less Bearer-token API.
+
+```blade
+<form method="POST" action="/login">
+    @csrf   {{-- <input type="hidden" name="_token" value="..."> --}}
+```
+
+### SQL injection protection
+*Attack:* typing `' OR 1=1 --` or `'; DROP TABLE products; --` into a search box so it becomes part of the SQL command.
+*Defence:* Eloquent / the query builder send SQL and data separately (PDO prepared statements), so input is only ever *data*:
+
+```php
+// ❌ vulnerable:  DB::select("SELECT * FROM products WHERE name LIKE '%$term%'");
+// ✅ safe:        Product::where('name', 'like', "%$term%")->get();   // SQL: ... like ?   bindings: ["%$term%"]
+```
+All searches go through [`App\Support\Search`](app/Support/Search.php), which binds the term, escapes `%`/`_` wildcards, and caps input length.
+
+### Security controls
 
 | Threat | Mitigation Used in System |
 | :--- | :--- |
-| **Unauthorized Product Modification** | Policy authorization (`ProductPolicy`) and `EnsureOwner` middleware restricting CRUD operations exclusively to Owner roles. |
-| **SQL Injection** | PDO parameterized queries and Eloquent ORM query bindings throughout the database layer. |
-| **CSRF (Cross-Site Request Forgery)** | Built-in Laravel CSRF token verification middleware (`VerifyCsrfToken`) on all POST/PUT/DELETE web routes. |
-| **XSS (Cross-Site Scripting)** | Automatic Blade HTML entity escaping (`{{ }}`), Livewire state sanitation, and strict input validation. |
-| **API Unauthorized Access** | Sanctum bearer tokens only (no cookie/session access, no tokens in URLs); tokens are hashed, prefixed (`sst_`) and expire; per-token abilities + role policies on every route; deactivated users and password changes revoke tokens; login and API rate limiting; JSON-only errors with `WWW-Authenticate: Bearer`; page size cap; CORS closed by default. |
-| **Negative / Incorrect Stock** | Database transaction boundaries (`DB::transaction`), pessimistic row locking (`lockForUpdate`), and validation rules inside `StockService`. |
-| **API Key Exposure** | Environment configuration (`.env`) for ExchangeRate-API & Cloudinary keys, strictly excluded from version control (`.gitignore`). |
-| **External API Failure** | HTTP client request timeouts, try/catch exception handling, and local cache fallbacks for currency conversion & media uploading. |
+| **SQL Injection** | PDO bound parameters via Eloquent; central `Search` helper (bound + wildcard-escaped + length-capped); no concatenated SQL; route-model binding; validation. |
+| **CSRF** | `ValidateCsrfToken` on all web routes, `@csrf` on forms, Livewire token header, `SameSite=Lax`, `HttpOnly` cookie, API uses Bearer tokens (never cookies). |
+| **XSS** | Blade `{{ }}` escaping, Livewire escaping, input validation, Content-Security-Policy. |
+| **Unauthorized Product Modification** | `ProductPolicy` and `EnsureOwner` middleware restrict CRUD to Owner roles. |
+| **API Unauthorized Access** | Sanctum bearer tokens only (no cookies, no tokens in URLs); hashed, prefixed (`sst_`), expiring tokens; per-token abilities + role policies; deactivated users and password changes revoke tokens; login and API rate limiting; JSON-only errors; page-size cap; CORS closed by default. |
+| **Brute force** | Login throttling per e-mail+IP and per IP; identical `401` for every failure reason. |
+| **Clickjacking / sniffing / downgrade** | `SecurityHeaders` middleware: `X-Frame-Options`, CSP, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS on HTTPS. |
+| **Negative / Incorrect Stock** | `DB::transaction`, pessimistic row locking (`lockForUpdate`), validation in `StockService`. |
+| **API Key Exposure** | Keys in `.env` (git-ignored); rotate any key that ever reached Git history. |
+| **External API Failure** | Request timeouts, try/catch, cache fallbacks for currency conversion and media upload. |
+
+### Proof
+```bash
+php artisan test --filter=WebSecurityTest   # CSRF (419), 6 SQL-injection payloads x API + web, XSS, headers — 28 tests
+php artisan test                            # 174 passed, 14 skipped (Jetstream features not enabled)
+```
+**Known remaining risks** (open self-registration, no 2FA, CSP allows inline scripts for Livewire/Alpine) and recommendations are listed honestly in [`docs/SECURITY.md` §6](docs/SECURITY.md#6-residual-risks-and-recommendations).
 
 ---
 
 ## 📄 License
 
 This application is open-source software licensed under the [MIT License](https://opensource.org/licenses/MIT).
-=======
-# stock-track-new-repo
->>>>>>> 15fb88602a47597d28834a4ca7e84b26919606d9

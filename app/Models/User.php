@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Support\Search;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -229,15 +230,15 @@ class User extends Authenticatable
         return $query->orderBy('name');
     }
 
-    public function scopeSearch(Builder $query, ?string $term): Builder
+    public function scopeSearch(Builder $query, mixed $term): Builder
     {
-        if (blank($term)) {
+        if (Search::clean($term) === '') {
             return $query;
         }
 
         return $query->where(function (Builder $q) use ($term) {
-            $q->where('name', 'like', '%' . $term . '%')
-                ->orWhere('email', 'like', '%' . $term . '%');
+            Search::whereLike($q, 'name', $term);
+            Search::orWhereLike($q, 'email', $term);
         });
     }
 }
